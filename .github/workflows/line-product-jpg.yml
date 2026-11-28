@@ -1,0 +1,55 @@
+name: Generate JPEG product images for LINE
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Pillow
+        run: python -m pip install --disable-pip-version-check 'Pillow>=11,<13'
+      - name: Convert WEBP product images to JPEG
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image, ImageOps
+          count = 0
+          for source in sorted(Path('.').glob('*.webp')):
+              if source.name.startswith('logo-'):
+                  continue
+              dest = source.with_suffix('.jpg')
+              with Image.open(source) as original:
+                  original.seek(0)
+                  image = ImageOps.exif_transpose(original).convert('RGBA')
+                  canvas = Image.new('RGB', image.size, (255, 255, 255))
+                  canvas.paste(image, mask=image.getchannel('A'))
+                  if max(canvas.size) > 1000:
+                      canvas.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+                  canvas.save(dest, 'JPEG', quality=85, optimize=True, progressive=False)
+              print(f'{source} -> {dest} ({dest.stat().st_size} bytes)')
+              count += 1
+          if count == 0:
+              raise SystemExit('No WebP images found in repository root')
+          print(f'Converted {count} images')
+          PY
+      - name: Commit JPEG images
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- '*.jpg'
+          if ! git diff --cached --quiet; then
+            git commit -m "Add JPEG images for LINE cards"
+            git push
+          else
+            echo "JPEG images already up to date"
+          fi
